@@ -1,0 +1,10 @@
+# Generated art / audio (rebuilt on every launch)
+assets3d/
+
+# Screenshots & smoke-test artifacts
+shot*.png
+*.log
+
+# Python
+__pycache__/
+*.pyc
