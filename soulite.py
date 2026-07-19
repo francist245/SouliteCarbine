@@ -444,6 +444,18 @@ def circle_blocked(x, z, r, ignore=None):
     return False
 
 
+def segment_blocked(x1, z1, x2, z2, r=0.18):
+    dist = math.hypot(x2 - x1, z2 - z1)
+    steps = max(1, int(math.ceil(dist / 0.35)))
+    for i in range(1, steps + 1):
+        t = i / steps
+        px = x1 + (x2 - x1) * t
+        pz = z1 + (z2 - z1) * t
+        if circle_blocked(px, pz, r):
+            return Vec3(px, 0, pz)
+    return None
+
+
 def build_world():
     global GROUND
     # ground
@@ -667,13 +679,23 @@ class Projectile(Entity):
 
     def tick(self, dt):
         self.life -= dt
+        prev = Vec3(self.position)
         self.position += self.dir * self.spd * dt
+        hit_cover = segment_blocked(prev.x, prev.z, self.x, self.z, 0.18)
         if self.lob:
             self.vy -= 14 * dt
             self.y += self.vy * dt
             if self.y <= 0.3:
                 self.detonate()
                 return
+        if hit_cover is not None:
+            self.x, self.z = hit_cover.x, hit_cover.z
+            if self.aoe > 0 or self.lob:
+                self.detonate()
+            else:
+                burst(self.position, self.color)
+                self._kill()
+            return
         if self.life <= 0 or abs(self.x) > ARENA + 6 or abs(self.z) > ARENA + 6:
             self._kill()
             return
@@ -1125,8 +1147,10 @@ class Boss(Entity):
         if dist > stop:
             d = to.normalized()
             nx, nz = self.x + d.x * spd * dt, self.z + d.z * spd * dt
-            self.x = clamp(nx, -ARENA, ARENA)
-            self.z = clamp(nz, -ARENA, ARENA)
+            if not circle_blocked(nx, self.z, self.hit_r):
+                self.x = clamp(nx, -ARENA, ARENA)
+            if not circle_blocked(self.x, nz, self.hit_r):
+                self.z = clamp(nz, -ARENA, ARENA)
         if dist > 0.1:
             self.rotation_y = lerp(self.rotation_y,
                                    math.degrees(math.atan2(to.x, to.z)),
@@ -1368,6 +1392,8 @@ class Game:
         invoke(lambda: setattr(self.banner, 'text', ''), delay=dur)
 
     def begin_night(self):
+        if self.state == 'dead' or not self.player or not self.player.alive:
+            return
         self.phase = 'night'
         self.state = 'night'
         self.timer = NIGHT_LEN
@@ -1391,6 +1417,8 @@ class Game:
             JUKE.play('night')
 
     def begin_day(self):
+        if self.state == 'dead' or not self.player or not self.player.alive:
+            return
         self.day += 1
         if self.day > WIN_DAY:
             self.win()
@@ -1429,6 +1457,8 @@ class Game:
             JUKE.play('night' if self.phase == 'night' else 'day')
 
     def on_player_dead(self):
+        if self.state == 'dead':
+            return
         self.state = 'dead'
         self.banner.text = 'YOU FELL AT THE CAMP  -  press R to restart'
         if not HEADLESS:
@@ -1481,12 +1511,18 @@ class Game:
             return
 
         self.player.tick(dt)
+        if self.state == 'dead':
+            return
         CAMERA.update(dt, self.player)
 
         for e in list(self.enemies):
             e.tick(dt)
+            if self.state == 'dead':
+                return
         for pr in list(self.projectiles):
             pr.tick(dt)
+            if self.state == 'dead':
+                return
 
         # day/night sky blend
         want = NIGHT_SKY if self.phase == 'night' else DAY_SKY
